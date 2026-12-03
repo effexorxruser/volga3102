@@ -1,0 +1,7 @@
+run,phase,metric,unit,value
+A,warm_idle,coolant_temp,C,82
+A,warm_idle,coolant_temp,C,84
+A,warm_idle,rpm,rpm,800
+B,warm_idle,coolant_temp,C,83
+B,warm_idle,rpm,rpm,820
+B,cold_start,rpm,rpm,1200
