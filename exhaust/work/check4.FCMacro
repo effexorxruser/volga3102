@@ -1,0 +1,89 @@
+import FreeCAD as App, Part, traceback, json, os
+from pathlib import Path
+_here = Path(globals().get('__file__') or (Path.cwd() / 'work' / 'check4.FCMacro')).resolve()
+root = Path(os.environ.get('VOLGA_ROOT', _here.parent.parent)).resolve()
+ref = root / 'reference'
+out = root
+log = root / 'work' / 'status4.txt'
+try:
+    # Сохраняем таблицу параметров из V3 и перестраиваем её под V4.
+    d = App.openDocument(str(ref / 'Volga3102_V3.FCStd'))
+    old = d.FitV3
+    cells = {c + str(i): old.getContents(c + str(i)) for i in range(8, 16) for c in ('ABCD' if i in (8, 15) else 'ABCDE')}
+    for ob in list(d.Objects):
+        if ob.Name != 'Upstream_Schematic':
+            d.removeObject(ob.Name)
+    d.Upstream_Schematic.Label = 'Штатная часть / только схема'
+    s = d.addObject('Spreadsheet::Sheet', 'FitV4'); s.Label = 'V4 / Параметры в мм'
+    rows = {
+        1: ['ПРИМЕРКА  •  Все размеры условны'],
+        2: ['Вводить числа в мм без единиц'],
+        3: ['Наружный диаметр', 50.8],
+        4: ['Стенка', 1.5],
+        6: ['P0 фиксирован. X назад, Y влево, Z вверх'],
+        7: ['Вершины до скругления', 'X', 'Y', 'Z', 'R оси'],
+        16: ['Патрубки симметричны по длине'],
+        17: ['Узел', 'X начала', 'Вся длина', 'Корпус L', 'Ширина', 'Высота'],
+        18: ['F / гибкая вставка', 70, 200, 140, 80, 80],
+        19: ['P / пламегаситель', 300, 280, 220, 105, 105],
+        20: ['A / резонатор', 610, 400, 310, 105, 105],
+        21: ['B / овальный глушитель', 2700, 520, 400, 210, 130],
+        22: ['Сечение разъёма', 'X'],
+        23: ['J1 / до смещения', 1090],
+        24: ['J2 / после моста', 2550],
+        26: ['Подвес на оси трубы', 'X'],
+        27: ['S1 / за A', 1050],
+        28: ['S2 / до подъёма', 1560],
+        29: ['S3 / перед B', 2630],
+        30: ['S4 / за B', 3280],
+        31: ['Высота значка, не тяги', 135],
+        33: ['Измените значения и запустите Volga_V4.FCMacro'],
+    }
+    cells['B15'] = '3360'
+    for i, arr in rows.items():
+        for col, val in zip('ABCDEF', arr):
+            cells[col + str(i)] = str(val)
+    for k, v in cells.items():
+        s.set(k, v)
+    for col in 'ABCDEF':
+        s.setColumnWidth(col, 315 if col == 'A' else 105)
+    for i in (1, 2, 6, 16, 33):
+        s.mergeCells('A%d:F%d' % (i, i))
+    for i in (1, 7, 17, 22, 26):
+        s.setBackground('A%d:F%d' % (i, i), (0.73, 0.875, 0.92))
+    d.recompute()
+    code = compile((root / 'Volga_V4.FCMacro').read_bytes(), 'V4', 'exec')
+    def run4():
+        ns = {}; exec(code, ns); return ns['volga_path']
+    geom = run4()
+    target = out / 'Volga3102_V4.FCStd'
+    if target.exists():
+        target.unlink()
+    d.saveAs(str(target)); App.closeDocument(d.Name)
+    d = App.openDocument(str(target)); s = d.FitV4
+    objs = [ob for ob in d.Objects if ob.Name.startswith('V4_')]
+    vol = d.V4_T5.Shape.Volume
+    assert len(objs) == 20, len(objs)
+    # Проверка параметричности: меняем диаметр, пересобираем, возвращаем обратно.
+    s.set('B3', '52'); d.recompute(); run4(); v2 = d.V4_T5.Shape.Volume
+    assert abs(vol - v2) > 1, (vol, v2)
+    s.set('B3', '50.8'); d.recompute(); run4()
+    assert abs(vol - d.V4_T5.Shape.Volume) < 0.001
+    # Проверка, что пламегаситель и соседи не пересекаются и зазоры положительны.
+    for a, b in [('V4_F', 'V4_P'), ('V4_P', 'V4_A'), ('V4_A', 'V4_T4'), ('V4_B', 'V4_T7')]:
+        common = d.getObject(a).Shape.common(d.getObject(b).Shape).Volume
+        assert abs(common) < 1e-4, (a, b, common)
+    d.save()
+    (root / 'work' / 'scheme4.json').write_text(json.dumps([cells, geom]), encoding='utf8')
+    summary = {
+        'freecad': list(App.Version()[:3]),
+        'objects': len(objs),
+        'solids': [o.Name for o in objs if o.Shape.Solids],
+        'T5_volume_mm3': vol,
+        'T5_volume_d52_mm3': v2,
+        'checks': 'reopen, diameter 50.8->52->50.8, rebuild, no overlaps at joints',
+    }
+    (root / 'work' / 'validation4.json').write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding='utf8')
+    log.write_text('PASS FreeCAD ' + str(App.Version()[:3]) + ' T5 ' + str((vol, v2)) + ' restored; 4 bodies + 7 pipes, 9 symbols. Opened again and rebuilt.', encoding='utf8')
+except Exception:
+    log.write_text(traceback.format_exc(), encoding='utf8')

@@ -1,0 +1,1 @@
+PASS FreeCAD ['26', '3', '0'] T5 (375645.3577266675, 384788.85527782276) restored; 4 bodies + 7 pipes, 9 symbols. Opened again and rebuilt.

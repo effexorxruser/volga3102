@@ -1,0 +1,24 @@
+{
+ "freecad": [
+  "26",
+  "3",
+  "0"
+ ],
+ "objects": 20,
+ "solids": [
+  "V4_F",
+  "V4_P",
+  "V4_A",
+  "V4_B",
+  "V4_T1",
+  "V4_T2",
+  "V4_T3",
+  "V4_T4",
+  "V4_T6",
+  "V4_T7",
+  "V4_T5"
+ ],
+ "T5_volume_mm3": 375645.3577266675,
+ "T5_volume_d52_mm3": 384788.85527782276,
+ "checks": "reopen, diameter 50.8->52->50.8, rebuild, no overlaps at joints"
+}

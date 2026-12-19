@@ -1,0 +1,110 @@
+# -*- coding: utf-8 -*-
+import FreeCAD as App, Part, math
+def volga(doc):
+    if not doc or not doc.getObject('FitV3'):raise ValueError('Откройте сборку V3')
+    s=doc.FitV3
+    doc.recompute()
+    V=App.Vector
+    def n(c):return float(s.getContents(c).strip().replace(',','.'))
+    def check(ok,msg):
+        if not ok: raise ValueError(msg)
+    p=[V(*(n(c+str(i)) for c in 'BCD')) for i in range(8,16)]
+    od,t=n('B3'),n('B4')
+    check(od>2*t>0 and p[0].Length<1e-6,'Диаметр, стенка или ноль P0')
+    u=[(b-a).normalize() for a,b in zip(p,p[1:])]
+    check(all(v.x>0 for v in u),'X должен возрастать')
+    start=p[:-1]; end=p[1:]; arcs={}
+    for i in range(1,7):
+        a,b=u[i-1],u[i]; r=n('E'+str(i+8)); angle=a.getAngle(b)
+        if angle<1e-7:continue
+        check(r>od/2,'Слишком мал радиус P%d'%i)
+        d=r*math.tan(angle/2)
+        end[i-1]=p[i]-a*d; start[i]=p[i]+b*d
+        mid=p[i]+(b-a).normalize()*(r/math.cos(angle/2)-r)
+        arcs[i]=Part.Arc(end[i-1],mid,start[i]).toShape()
+    def point(i,x):
+        check(start[i].x<=x<=end[i].x,'X=%g вне прямой %d'% (x,i))
+        return start[i]+u[i]*((x-start[i].x)/u[i].x)
+    check(all(a.x<b.x for a,b in zip(start,end)),'Отводы перекрылись')
+    shapes=[]; marks=[]
+    def record(key,title,sh,kind='pipe'):
+        check(sh.isValid() and len(sh.Solids)==1 and sh.Volume>0,key+' / ошибка тела')
+        shapes.append((key,title,sh,kind))
+    def tube(key,title,edges):
+        wire=Part.Wire(edges)
+        e=edges[0]; a=e.valueAt(e.FirstParameter); v=e.tangentAt(e.FirstParameter)
+        def sweep(r):return wire.makePipeShell([Part.Wire([Part.makeCircle(r,a,v)])],True,False)
+        sh=sweep(od/2).cut(sweep(od/2-t))
+        check(abs(sh.Volume-math.pi*t*(od-t)*wire.Length)<1e-4*sh.Volume,key+' / проверьте проход')
+        record(key,title,sh)
+    def line(key,title,a,b):
+        check(b.x>a.x,'Порядок узлов '+key)
+        tube(key,title,[Part.makeLine(a,b)])
+    def module(row,key,label,i):
+        x,L,l,w,h=[n(c+str(row)) for c in 'BCDEF']
+        check(L>=l>0 and w>=h>od and (i==6 or w==h),'Габарит '+key)
+        a=point(i,x); b=a+u[i]*L
+        check(b.x<end[i].x,'Не помещается '+key)
+        c=a+u[i]*((L-l)/2)
+        if w==h: body=Part.makeCylinder(w/2,l,c,u[i])
+        else:
+            rot=App.Rotation(u[i],V(0,0,1).cross(u[i]),V(0,0,1),'XYZ')
+            y=rot.multVec(V(0,1,0)); z=rot.multVec(V(0,0,1))
+            # Conservative rectangular clearance envelope for oval can.
+            body=Part.makeBox(l,w,h)
+            body.Placement=App.Placement(c-y*(w/2)-z*(h/2),rot)
+        if L>l:
+            body=body.fuse(Part.makeCylinder(od/2,L,a,u[i]))
+        record(key,label+' / габарит',body,'env')
+        return a,b
+    f,g=module(18,'F','F  Компенсатор',0)
+    a,b=module(19,'A','A  Резонатор',0)
+    c,d=module(20,'B','B  Овал в контрольном объёме',6)
+    j=point(0,n('B23')); k=point(6,n('B24'))
+    line('T1','01  Согласование J0 – F',p[0],f)
+    line('T2','02  F – A',g,a)
+    line('T3','03  A – J1',b,j)
+    line('T5','05  J2 – B',k,c)
+    line('T6','06  B – выход',d,p[-1])
+    path=[]
+    for i in range(7):
+        path.append(Part.makeLine(start[i],end[i]))
+        if i+1 in arcs:path.append(arcs[i+1])
+    for e,v in zip(path,path[1:]):
+        check((e.valueAt(e.LastParameter)-v.valueAt(v.FirstParameter)).Length<1e-5 and e.tangentAt(e.LastParameter).getAngle(v.tangentAt(v.FirstParameter))<1e-5,'Разрыв или излом оси')
+    tube('T4','04  J1 – обход моста – J2',[Part.makeLine(j,end[0])]+path[1:-1]+[Part.makeLine(start[6],k)])
+    for idx,pt in enumerate([p[0],j,k]):
+        marks.append(('J'+str(idx),'J%d  Сечение разъёма'%idx,Part.makeCircle(od*.78,pt,u[6 if idx==2 else 0])))
+    h=n('B31')
+    check(h>od/2,'Высота обозначения опоры')
+    for idx,(i,left,right) in enumerate([(0,b,j),(2,start[2],end[2]),(6,k,c),(6,d,p[-1])],1):
+        q=point(i,n('B'+str(26+idx)))
+        check(left.x<q.x<right.x,'Сместите S%d на свободную прямую'%idx)
+        up=V(0,0,1); top=q+up*h; arm=V(27,0,0)
+        marks.append(('S'+str(idx),'S%d  Условный подвес'%idx,Part.makeCompound([Part.makeLine(q,top),Part.makeLine(top-arm,top+arm),Part.makeCircle(od/2,q,u[i])])))
+    for i,one in enumerate(shapes):
+        for two in shapes[:i]:
+            if one[2].BoundBox.intersect(two[2].BoundBox):
+                check(abs(one[2].common(two[2]).Volume)<1e-4,'Пересечение '+one[0]+' и '+two[0])
+
+    z=doc.Upstream_Schematic
+    def ref(i):return V(*(float(z.getContents(c+str(i)).replace(',','.')) for c in 'BCD'))
+    for key,label,pairs in [('Stock','Штатно / условные ветви 1+4 и 2+3',[(4,8),(5,8),(6,9),(7,9)]),('Pants','Штатно / штаны до J0',[(8,10),(9,10),(10,0)])]:
+        marks.append((key,label,Part.makeCompound([Part.makeLine(ref(i),ref(m) if m else p[0]) for i,m in pairs])))
+    doc.openTransaction('Выпуск V3')
+    try:
+        for key,label,shape,kind in shapes+[(x,y,z,'mark') for x,y,z in marks]:
+            ob=doc.getObject('V3_'+key) or doc.addObject('Part::Feature','V3_'+key)
+            ob.Label=label; ob.Shape=shape
+            if App.GuiUp:
+                view=ob.ViewObject
+                if kind=='mark':
+                    view.LineColor=(0.05,0.55,0.38) if key[0]=='S' and key!='Stock' else (0.89,0.35,0.05)
+                    view.LineWidth=3.0
+                else:view.ShapeColor=(0.27,0.5,0.66) if kind=='env' else (0.73,0.77,0.82)
+        doc.recompute();doc.commitTransaction()
+    except Exception:
+        doc.abortTransaction();raise
+    App.Console.PrintMessage('V3 OK / Проверена только геометрия выпуска. Сверьте с машиной.\n')
+    return [[list(e.valueAt(e.FirstParameter+(e.LastParameter-e.FirstParameter)*i/24)) for i in range(25)] for e in path]
+volga_path=volga(App.ActiveDocument)
